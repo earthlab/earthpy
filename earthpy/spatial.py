@@ -568,7 +568,69 @@ def bytescale(data, high=255, low=0, cmin=None, cmax=None):
     return (bytedata.clip(low, high) + 0.5).astype("uint8")
 
 
-def hillshade(arr, azimuth=30, altitude=30):
+def _validate_hillshade_resolution(resolution):
+    """Validate and normalize the hillshade pixel resolution argument."""
+    if np.ma.is_masked(resolution):
+        raise ValueError("Resolution values must be positive and finite")
+
+    if isinstance(resolution, np.ndarray) and resolution.ndim == 0:
+        resolution = resolution.item()
+
+    if (
+        resolution is None
+        or isinstance(resolution, (bool, np.bool_, str, bytes))
+        or isinstance(resolution, (complex, np.complexfloating))
+    ):
+        raise ValueError(
+            "Resolution must be a positive finite number or a pair of "
+            "positive finite numbers"
+        )
+
+    if isinstance(resolution, (int, float, np.number)):
+        val = float(resolution)
+        if not np.isfinite(val) or val <= 0:
+            raise ValueError("Resolution values must be positive and finite")
+        return (val,)
+
+    if not isinstance(resolution, (tuple, list, np.ndarray)) or (
+        isinstance(resolution, np.ndarray) and resolution.ndim != 1
+    ):
+        raise ValueError(
+            "Resolution must be a positive finite number or a pair of "
+            "positive finite numbers"
+        )
+
+    res_seq = tuple(resolution)
+
+    if len(res_seq) != 2:
+        raise ValueError(
+            "Resolution must be a single positive finite number or a "
+            "2-element sequence (row_resolution, col_resolution)"
+        )
+
+    spacing = []
+    for item in res_seq:
+        if np.ma.is_masked(item):
+            raise ValueError("Resolution values must be positive and finite")
+        if isinstance(item, np.ndarray) and item.ndim == 0:
+            item = item.item()
+        if isinstance(
+            item,
+            (bool, np.bool_, complex, np.complexfloating),
+        ) or not isinstance(item, (int, float, np.number)):
+            raise ValueError(
+                "Resolution must be a positive finite number or a pair of "
+                "positive finite numbers"
+            )
+        val = float(item)
+        if not np.isfinite(val) or val <= 0:
+            raise ValueError("Resolution values must be positive and finite")
+        spacing.append(val)
+
+    return tuple(spacing)
+
+
+def hillshade(arr, azimuth=30, altitude=30, resolution=1):
     """Create hillshade from a numpy array containing elevation data.
 
     Parameters
@@ -579,6 +641,12 @@ def hillshade(arr, azimuth=30, altitude=30):
         The desired azimuth for the hillshade.
     altitude : float (default=30)
         The desired sun angle altitude for the hillshade.
+    resolution : float or tuple of (float, float) (default=1)
+        The spatial resolution (pixel spacing) of ``arr`` in the same units as
+        the elevation values. Provide a single positive number for square
+        pixels or a 2-element sequence ``(row_resolution, col_resolution)``
+        for rectangular pixels corresponding to axis 0 (rows) and axis 1
+        (columns).
 
     Returns
     -------
@@ -604,10 +672,11 @@ def hillshade(arr, azimuth=30, altitude=30):
         >>> plt.imshow(shade, cmap="Greys")
         <matplotlib.image.AxesImage object at 0x...>
     """
-    try:
-        x, y = np.gradient(arr)
-    except ValueError:
+    if np.ndim(arr) != 2:
         raise ValueError("Input array should be two-dimensional")
+
+    spacing = _validate_hillshade_resolution(resolution)
+    x, y = np.gradient(arr, *spacing)
 
     if azimuth <= 360.0:
         azimuth = 360.0 - azimuth
